@@ -13,7 +13,7 @@ files are read again. It plays music you already have; it does not download cont
   covers come from MusicBrainz / Cover Art Archive.
 - Your own servers: Jellyfin and Subsonic (Navidrome, Gonic, Airsonic…), streamed, never downloaded.
 - YouTube Music (optional, needs `yt-dlp`): sign in with an isolated profile of the browser you choose (your
-  password only goes to Google), your likes, playlists and saved albums, catalog search, radio and a «For you»
+  password only goes to Google), your likes, playlists and saved albums, catalog search, radio and a Home
   page with your recommendations. It uses YouTube Music's web API, which is not public and may change.
 - Playlists and favorites, queue, equalizer, crossfade, ReplayGain, mini player and a Spotify-style fullscreen.
 - MPRIS: OKARU's bar, `playerctl` and media keys control it.
@@ -60,7 +60,7 @@ contenido.
 - Tus servidores: Jellyfin y Subsonic (Navidrome, Gonic, Airsonic…), por streaming, sin descargar nada.
 - YouTube Music (opcional, necesita `yt-dlp`): inicio de sesión con un perfil aislado del navegador que elijas (tu
   contraseña solo va a Google), tus «me gusta», listas y álbumes guardados, búsqueda en el catálogo, radio y una
-  página «Para ti» con tus recomendaciones. Usa la API de la web de YouTube Music, que no es pública y puede cambiar.
+  página de Inicio con tus recomendaciones. Usa la API de la web de YouTube Music, que no es pública y puede cambiar.
 - Listas y favoritas, cola, ecualizador, fundido, ReplayGain, miniventana y pantalla completa estilo Spotify.
 - MPRIS: la barra de OKARU, `playerctl` y las teclas multimedia lo controlan.
 

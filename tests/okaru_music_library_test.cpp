@@ -177,6 +177,7 @@ namespace {
     const fs::path path = fs::temp_directory_path() / ("okaru-music-state-" + std::to_string(::getpid()) + ".toml");
     MusicState state;
     state.folders = {"/m"};
+    state.panel = 2;
     state.settings.crossfade = 6;
     state.settings.replayGain = ReplayGain::Album;
     state.settings.equalizer = true;
@@ -186,6 +187,7 @@ namespace {
     state.extras = {{.path = "yt://ab/v1", .title = "Canción", .artist = "Alguien", .duration = 180.5}};
     assert(saveState(state, path));
     const MusicState loaded = loadState(path);
+    assert(loaded.panel == 2);
     assert(loaded.settings.crossfade == 6);
     assert(loaded.settings.replayGain == ReplayGain::Album);
     assert(loaded.settings.equalizer && loaded.settings.eqGains[0] == 6.0 && loaded.settings.eqGains[1] == 0.0);

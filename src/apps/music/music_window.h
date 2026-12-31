@@ -1,7 +1,8 @@
 #pragma once
 
-// OKARU: interfaz de Valandy. Cabecera con búsqueda, barra lateral (Álbumes, Artistas, Canciones, Géneros y las
-// carpetas de música), contenido con listas virtuales (miles de canciones sin trabarse) y abajo la canción que suena.
+// OKARU: interfaz de Valandy. Barra lateral (Inicio, la biblioteca y las listas), cabecera con atrás/adelante y
+// búsqueda, contenido con listas virtuales (miles de canciones sin trabarse), un panel acoplado con la cola o la letra
+// si la ventana es ancha, y abajo la canción que suena.
 // Al tocar la canción de abajo se abre el reproductor a pantalla completa (como YouTube Music): carátula grande y un
 // panel con la cola («A continuación») y la letra. Los cambios del reproductor actualizan la barra de abajo y la fila
 // actual sin reconstruir la escena.
@@ -66,6 +67,14 @@ namespace okaru::music {
     struct Detail {
       enum class Kind : std::uint8_t { None, Album, Artist, Genre } kind = Kind::None;
       std::size_t index = 0;
+      bool operator==(const Detail&) const = default;
+    };
+    // Un lugar de la biblioteca: lo que guardan «Atrás» y «Adelante».
+    struct Place {
+      View view = View::ForYou;
+      Detail detail = {};
+      std::int64_t playlist = 0;
+      bool operator==(const Place&) const = default;
     };
 
     [[nodiscard]] std::unique_ptr<Node> build(float width, float height, float scale);
@@ -82,6 +91,9 @@ namespace okaru::music {
     void applyLavaColors(const std::string& cover);
     void stepFrame(); // lava y barra ondulada, en cada cuadro
     [[nodiscard]] std::unique_ptr<Node> buildFullPlayer(float width, float height, float scale);
+    // Pestañas con la cola y la letra: acopladas a la derecha de la biblioteca o dentro del reproductor completo.
+    void buildPanel(Flex& panel, float width, float scale);
+    void togglePanel(PlayerTab tab);
     [[nodiscard]] std::unique_ptr<Node> buildQueuePanel(float width, float scale);
     [[nodiscard]] std::unique_ptr<Node> buildLyricsPanel(float width, float scale);
     [[nodiscard]] std::unique_ptr<Node> buildSettings(float width, float height, float scale);
@@ -92,6 +104,7 @@ namespace okaru::music {
     void applySettings();
     // Letra de la canción actual según el orden de fuentes; si toca internet, la pide y vuelve a resolver al llegar.
     void resolveLyrics();
+    void cancelLyricAnimations();
     void updateLyricsHighlight();
     void centerLyricLine();
     [[nodiscard]] double estimatedPosition() const;
@@ -140,10 +153,10 @@ namespace okaru::music {
     void prefetchUpcoming();
     [[nodiscard]] std::unique_ptr<Node> buildEmpty(float width, float height, float scale);
     [[nodiscard]] std::unique_ptr<Node> buildTracks(std::vector<std::size_t> tracks, bool numbers, float scale);
-    [[nodiscard]] std::unique_ptr<Node> buildAlbums(std::vector<std::size_t> albums, float scale);
+    [[nodiscard]] std::unique_ptr<Node> buildAlbums(std::vector<std::size_t> albums, float width, float scale);
     [[nodiscard]] std::unique_ptr<Node> buildDetailHeader(
-        const std::string& cover, std::string title, std::string subtitle, std::vector<std::string> items, float width,
-        float scale, std::unique_ptr<Node> extra = nullptr
+        const char* glyph, const char* kind, const std::string& cover, std::string title, std::string subtitle,
+        std::vector<std::string> items, float width, float scale, std::unique_ptr<Node> extra = nullptr
     );
     // Selector de orden y botón para invertirlo de la vista actual (Álbumes, Artistas, Canciones, Géneros).
     [[nodiscard]] std::unique_ptr<Node> buildSortControls(float scale);
@@ -188,7 +201,11 @@ namespace okaru::music {
     // Lleva el reproductor completo a visible u oculto desde donde esté ahora (interrumpible).
     void settleFullPlayer(AnimationManager& anim, bool visible, std::function<void()> done);
     void open(Detail detail);
+    void go(const Place& place);    // con historial
+    void enter(const Place& place); // sin él
+    bool step(std::vector<Place>& from, std::vector<Place>& to);
     void back();
+    void forward();
     [[nodiscard]] std::vector<std::string> pathsOf(const std::vector<std::size_t>& tracks) const;
     void playItems(const std::vector<std::string>& items, std::size_t start, bool shuffle);
     void onPlayerChange(bool structural);
@@ -202,7 +219,6 @@ namespace okaru::music {
     OnlineService m_online;
     Playlists m_playlists;
     std::int64_t m_playlistId = 0; // lista abierta (View::Playlist)
-    View m_returnView = View::Albums; // adónde vuelve «Atrás» desde una lista
     std::vector<MenuEntry> m_menu;
     float m_menuX = 0.0F;
     float m_menuY = 0.0F;
@@ -259,8 +275,13 @@ namespace okaru::music {
     std::unordered_set<std::string> m_cardCoversPending;
     std::string m_cardLoading; // tarjeta que se está abriendo (muestra la ruedita)
 
-    View m_view = View::Albums;
+    View m_view = View::ForYou;
     Detail m_detail;
+    std::vector<Place> m_past;
+    std::vector<Place> m_future;
+    ScrollViewState m_sidebarScroll;
+    bool m_dockFits = false; // la ventana tiene ancho para el panel acoplado
+    bool m_dock = false;     // y está a la vista
     std::string m_query;
     bool m_focusSearch = false;
     bool m_fullPlayer = false;
@@ -339,6 +360,7 @@ namespace okaru::music {
     ScrollView* m_lyricsView = nullptr;
     std::vector<int> m_lyricLabelOf; // índice de etiqueta por línea de la letra (-1: estrofa vacía)
     long m_lyricIndex = -1;
+    AnimationManager* m_lyricAnimations = nullptr; // de la app: sobrevive a las reconstrucciones
     // Carátulas en camino (para no pedir dos veces) y reconstrucción diferida al llegar varias.
     std::unordered_set<std::string> m_coversFetching;
     Timer m_coverRebuild;

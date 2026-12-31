@@ -41,19 +41,22 @@ namespace okaru::music {
     constexpr Logger kLog("music");
 
     constexpr float kHeaderHeight = 56.0F;
-    constexpr float kSidebarWidth = 210.0F;
+    constexpr float kSidebarWidth = 232.0F;      // como Ajustes de OKARU
     constexpr float kRailWidth = 60.0F;          // barra lateral solo con iconos (ventanas angostas, mosaico)
-    constexpr float kRailBelow = 920.0F;          // ancho de ventana bajo el que la barra lateral se angosta
+    constexpr float kRailBelow = 1000.0F;        // ancho de ventana bajo el que la barra lateral se angosta
     constexpr float kStackedPlayerBelow = 1000.0F; // bajo este ancho (o vertical), el reproductor completo va en columna
-    constexpr float kVolumeSliderFrom = 760.0F;   // desde este ancho se ve la barra de volumen
-    constexpr float kSongInfoFrom = 620.0F;       // desde este ancho, título y artista junto a la carátula de abajo
-    constexpr float kNowPlayingHeight = 88.0F;
+    constexpr float kVolumeSliderFrom = 1100.0F;   // desde este ancho se ve la barra de volumen
+    constexpr float kBarExtrasFrom = 820.0F;       // y desde este, agregar a lista y pantalla completa
+    constexpr float kDockWidth = 340.0F;           // panel acoplado: la cola o la letra junto a la biblioteca
+    constexpr float kDockFrom = 1240.0F;           // sin este ancho, esos botones abren el reproductor completo
+    constexpr float kPageMargin = 28.0F;
+    constexpr float kNowPlayingHeight = 84.0F;
     constexpr float kMiniBelowWidth = 560.0F;  // bajo este ancho (o el alto de abajo) la ventana es la miniventana
     constexpr float kMiniBelowHeight = 360.0F;
     constexpr float kRowHeight = 52.0F;
     constexpr float kAlbumMinWidth = 168.0F;
-    constexpr float kAlbumTextHeight = 48.0F;
-    constexpr float kDetailCover = 148.0F;
+    constexpr float kAlbumTextHeight = 52.0F;
+    constexpr float kDetailCover = 184.0F;
     constexpr float kLyricDim = 0.6F;  // letra sincronizada: las líneas que no suenan, atenuadas
     constexpr float kLyricGrow = 1.35F; // y la que suena, más grande
     constexpr float kLibraryBackScale = 0.96F; // la biblioteca, un poco más atrás, mientras se abre el reproductor
@@ -83,6 +86,10 @@ namespace okaru::music {
                        : (static_cast<std::uint64_t>(view) << 40) | (static_cast<std::uint64_t>(kind) << 32) | index;
     }
 
+    std::unique_ptr<Node> hairline(float width, float height) {
+      return ui::box({.fill = colorSpecFromRole(ColorRole::OutlineVariant), .width = width, .height = height});
+    }
+
     const char* repeatGlyph(Repeat repeat) { return repeat == Repeat::One ? "repeat-once" : "repeat"; }
 
   } // namespace
@@ -107,6 +114,8 @@ namespace okaru::music {
         markLayoutDirty();
       }
     }
+
+    void setPlaceholder(const char* glyph) { m_glyph->setGlyph(glyph); }
 
     // Fondo: carátula desenfocada, sin el disco de relleno cuando no hay.
     void setBlur(int radius) {
@@ -159,15 +168,19 @@ namespace okaru::music {
       std::string item;             // ruta o URL
       int number = 0;               // número a mostrar (0 = sin número)
       std::string origin;           // insignia de origen (listas en «Todos»), vacía si no va
+      bool album = true;            // carátula y álbum en la fila (dentro de un álbum sobran)
     };
 
     class TrackRow final : public Node {
     public:
       TrackRow() {
         m_background = static_cast<Box*>(addChild(std::make_unique<Box>()));
+        m_mark = static_cast<Box*>(addChild(std::make_unique<Box>()));
+        m_mark->setFill(colorSpecFromRole(ColorRole::Primary));
+        m_cover = static_cast<CoverImage*>(addChild(std::make_unique<CoverImage>()));
+        m_album = static_cast<Label*>(addChild(std::make_unique<Label>()));
         m_number = static_cast<Label*>(addChild(std::make_unique<Label>()));
         m_playing = static_cast<Glyph*>(addChild(std::make_unique<Glyph>()));
-        m_playing->setGlyph("player-play");
         m_title = static_cast<Label*>(addChild(std::make_unique<Label>()));
         m_subtitle = static_cast<Label*>(addChild(std::make_unique<Label>()));
         m_heart = static_cast<Glyph*>(addChild(std::make_unique<Glyph>()));
@@ -181,12 +194,15 @@ namespace okaru::music {
       }
       void setHover(bool hover) {
         m_hover = hover;
-        m_background->setFill(
-            m_current ? colorSpecFromRole(ColorRole::Primary, 0.14F)
-                      : (hover ? colorSpecFromRole(ColorRole::OnSurface, 0.08F) : clearColorSpec())
-        );
+        m_background->setFill(hover ? colorSpecFromRole(ColorRole::SurfaceContainerHigh) : clearColorSpec());
+        // El número deja su sitio a ▶ bajo el puntero, y al altavoz en la que suena.
+        m_playing->setVisible(m_lead && (m_current || hover));
+        m_number->setVisible(m_lead && !m_current && !hover);
       }
       Box* m_background = nullptr;
+      Box* m_mark = nullptr; // marca de acento de la que suena
+      CoverImage* m_cover = nullptr;
+      Label* m_album = nullptr;
       Label* m_number = nullptr;
       Glyph* m_playing = nullptr;
       Label* m_title = nullptr;
@@ -196,6 +212,7 @@ namespace okaru::music {
       InputArea* m_area = nullptr;
       bool m_hover = false;
       bool m_current = false;
+      bool m_lead = true; // columna del número (no en el panel angosto)
     };
 
   } // namespace
@@ -231,32 +248,44 @@ namespace okaru::music {
       const float height = kRowHeight * s;
       const bool current = m_callbacks.isCurrent(index);
       const bool isLiked = liked(index);
+      const bool compact = width < 420.0F * s; // panel acoplado: sin número ni corazón (está en el menú)
       row.setSize(width, height);
       row.m_background->setSize(width, height);
+      row.m_mark->setSize(Style::accentMarkWidth * s, height);
+      row.m_mark->setVisible(current);
       row.m_current = current;
+      row.m_lead = !compact;
       row.setHover(row.m_hover);
       const ColorSpec accent = colorSpecFromRole(current ? ColorRole::Primary : ColorRole::OnSurface);
-      const ColorSpec muted = colorSpecFromRole(current ? ColorRole::Primary : ColorRole::OnSurfaceVariant);
+      const ColorSpec muted = colorSpecFromRole(ColorRole::OnSurfaceVariant);
 
-      // Número de pista (o ▶ si es la que suena).
-      const float lead = 40.0F * s;
-      row.m_playing->setVisible(current);
-      row.m_number->setVisible(!current && data.number > 0);
-      if (current) {
+      const float numberWidth = compact ? 12.0F * s : 48.0F * s;
+      if (!compact) {
+        row.m_playing->setGlyph(current ? "volume" : "player-play");
         row.m_playing->setGlyphSize(16.0F * s);
         row.m_playing->setColor(accent);
         row.m_playing->layout(renderer);
         row.m_playing->setPosition(
-            std::round((lead - row.m_playing->width()) * 0.5F), std::round((height - row.m_playing->height()) * 0.5F)
+            std::round((numberWidth - row.m_playing->width()) * 0.5F),
+            std::round((height - row.m_playing->height()) * 0.5F)
         );
-      } else if (data.number > 0) {
-        row.m_number->setText(std::to_string(data.number));
+        row.m_number->setText(data.number > 0 ? std::to_string(data.number) : std::string());
         row.m_number->setFontSize(Style::fontSizeCaption * s);
         row.m_number->setColor(muted);
         row.m_number->layout(renderer);
         row.m_number->setPosition(
-            std::round((lead - row.m_number->width()) * 0.5F), std::round((height - row.m_number->height()) * 0.5F)
+            std::round((numberWidth - row.m_number->width()) * 0.5F),
+            std::round((height - row.m_number->height()) * 0.5F)
         );
+      }
+      float lead = numberWidth;
+      row.m_cover->setVisible(data.album);
+      if (data.album) {
+        const float side = 36.0F * s;
+        row.m_cover->setSize(side, side);
+        row.m_cover->setPosition(lead, std::round((height - side) * 0.5F));
+        row.m_cover->setCover(data.track != nullptr ? data.track->cover : "");
+        lead += side + 12.0F * s;
       }
 
       const Track* track = data.track;
@@ -272,15 +301,30 @@ namespace okaru::music {
 
       // Corazón: lleno si tiene «me gusta»; si no, apenas marcado (siempre en el mismo sitio, para darle clic).
       const float heartSize = 16.0F * s;
-      const float heartX = right - durationWidth - Style::spaceMd * s - heartSize;
+      const float heartX = compact ? right - durationWidth : right - durationWidth - Style::spaceMd * s - heartSize;
       row.m_heart->setGlyph(isLiked ? "heart-filled" : "heart");
       row.m_heart->setGlyphSize(heartSize);
       row.m_heart->setColor(isLiked ? colorSpecFromRole(ColorRole::Primary) : colorSpecFromRole(ColorRole::OnSurfaceVariant, 0.45F));
-      row.m_heart->setVisible(track != nullptr);
+      row.m_heart->setVisible(track != nullptr && !compact);
       row.m_heart->layout(renderer);
       row.m_heart->setPosition(std::round(heartX), std::round((height - row.m_heart->height()) * 0.5F));
 
-      const float textWidth = std::max(0.0F, heartX - Style::spaceMd * s - lead);
+      const float available = std::max(0.0F, heartX - Style::spaceMd * s - lead);
+      // Con sitio, el álbum va en su propia columna; si no, junto al artista.
+      const bool albumColumn = data.album && width >= 640.0F * s;
+      const float textWidth = albumColumn ? available * 0.6F - Style::spaceMd * s : available;
+      row.m_album->setVisible(albumColumn);
+      if (albumColumn) {
+        row.m_album->setText(track != nullptr ? track->album : "");
+        row.m_album->setFontSize(Style::fontSizeCaption * s);
+        row.m_album->setColor(muted);
+        row.m_album->setMaxWidth(available * 0.4F);
+        row.m_album->setMaxLines(1);
+        row.m_album->layout(renderer);
+        row.m_album->setPosition(
+            std::round(lead + available * 0.6F), std::round((height - row.m_album->height()) * 0.5F)
+        );
+      }
       row.m_title->setText(track != nullptr ? track->title : fs::path(data.item).filename().string());
       row.m_title->setFontSize(Style::fontSizeBody * s);
       row.m_title->setFontWeight(FontWeight::SemiBold);
@@ -288,7 +332,11 @@ namespace okaru::music {
       row.m_title->setMaxWidth(textWidth);
       row.m_title->setMaxLines(1);
       row.m_title->layout(renderer);
-      row.m_subtitle->setText(track != nullptr ? joinDot({data.origin, track->artist, track->album}) : data.item);
+      row.m_subtitle->setText(
+          track != nullptr
+              ? joinDot({data.origin, track->artist, data.album && !albumColumn && !compact ? track->album : ""})
+              : data.item
+      );
       row.m_subtitle->setFontSize(Style::fontSizeCaption * s);
       row.m_subtitle->setColor(muted);
       row.m_subtitle->setMaxWidth(textWidth);
@@ -302,7 +350,7 @@ namespace okaru::music {
       row.m_area->setSize(width, height);
       const float heartLeft = heartX - 8.0F * s;
       const float heartRight = heartX + heartSize + 8.0F * s;
-      const bool canLike = track != nullptr;
+      const bool canLike = track != nullptr && !compact;
       row.m_area->setOnClick([this, index, heartLeft, heartRight, canLike](const InputArea::PointerData& pointer) {
         if (pointer.button == BTN_RIGHT) {
           if (m_callbacks.menu) {
@@ -371,7 +419,7 @@ namespace okaru::music {
       const float height = (kRowHeight + 8.0F) * s;
       row.setSize(width, height);
       row.m_background->setSize(width, height);
-      row.m_background->setFill(hovered ? colorSpecFromRole(ColorRole::OnSurface, 0.08F) : clearColorSpec());
+      row.m_background->setFill(hovered ? colorSpecFromRole(ColorRole::SurfaceContainerHigh) : clearColorSpec());
       float x = Style::spaceSm * s;
       row.m_cover->setVisible(data.showCover);
       if (data.showCover) {
@@ -414,13 +462,22 @@ namespace okaru::music {
     class AlbumTile final : public Node {
     public:
       AlbumTile() {
-        m_background = static_cast<Box*>(addChild(std::make_unique<Box>()));
         m_cover = static_cast<CoverImage*>(addChild(std::make_unique<CoverImage>()));
+        m_frame = static_cast<Box*>(addChild(std::make_unique<Box>()));
+        m_frame->setFill(clearColorSpec());
+        m_frame->setBorder(colorSpecFromRole(ColorRole::Primary), Style::borderWidth);
+        m_playBox = static_cast<Box*>(addChild(std::make_unique<Box>()));
+        m_playBox->setFill(colorSpecFromRole(ColorRole::Primary));
+        m_play = static_cast<Glyph*>(addChild(std::make_unique<Glyph>()));
+        m_play->setGlyph("player-play");
+        m_play->setColor(colorSpecFromRole(ColorRole::OnPrimary));
         m_title = static_cast<Label*>(addChild(std::make_unique<Label>()));
         m_artist = static_cast<Label*>(addChild(std::make_unique<Label>()));
       }
-      Box* m_background = nullptr;
       CoverImage* m_cover = nullptr;
+      Box* m_frame = nullptr;   // bajo el puntero: borde de acento…
+      Box* m_playBox = nullptr; // …y un botón que reproduce el álbum sin abrirlo
+      Glyph* m_play = nullptr;
       Label* m_title = nullptr;
       Label* m_artist = nullptr;
     };
@@ -431,10 +488,11 @@ namespace okaru::music {
   public:
     AlbumGridAdapter(
         const Model& model, std::vector<std::size_t> albums, float scale,
-        std::function<std::string(const Album&)> artistName, std::function<void(std::size_t)> open
+        std::function<std::string(const Album&)> artistName, std::function<void(std::size_t)> open,
+        std::function<void(std::size_t)> play
     )
         : m_model(model), m_albums(std::move(albums)), m_scale(scale), m_artistName(std::move(artistName)),
-          m_open(std::move(open)) {}
+          m_open(std::move(open)), m_play(std::move(play)) {}
 
     [[nodiscard]] std::size_t itemCount() const override { return m_albums.size(); }
     [[nodiscard]] std::unique_ptr<Node> createTile() override { return std::make_unique<AlbumTile>(); }
@@ -443,41 +501,70 @@ namespace okaru::music {
       return m_model.albums[m_albums[index]].title;
     }
 
+    [[nodiscard]] bool overlayHitTest(std::size_t /*index*/, float x, float y, float w, float h) const override {
+      const float side = coverSide(w, h);
+      const float from = side - (kPlaySide + 8.0F) * m_scale;
+      return x >= from && x <= side && y >= from && y <= side;
+    }
+    [[nodiscard]] std::string overlayTooltip(std::size_t /*index*/) const override { return tr("apps.music.play"); }
+    bool onPointerPress(std::size_t index, float x, float y, float w, float h) override {
+      if (!overlayHitTest(index, x, y, w, h)) {
+        return false;
+      }
+      // Fuera del evento: la cola nueva puede rehacer la escena, y con ella esta cuadrícula.
+      DeferredCall::callLater([play = m_play, album = m_albums[index]] { play(album); });
+      return true;
+    }
+
     void bindTile(Node& tile, std::size_t index, bool /*selected*/, bool hovered) override {
       auto& cell = static_cast<AlbumTile&>(tile);
       const Album& album = m_model.albums[m_albums[index]];
       const float s = m_scale;
       const float w = tile.width();
       const float h = tile.height();
-      const float pad = Style::spaceSm * s;
-      const float side = std::max(0.0F, std::min(w - pad * 2.0F, h - kAlbumTextHeight * s - pad));
-      cell.m_background->setSize(w, h);
-      cell.m_background->setFill(hovered ? colorSpecFromRole(ColorRole::OnSurface, 0.08F) : clearColorSpec());
+      const float side = coverSide(w, h);
       cell.m_cover->setSize(side, side);
-      cell.m_cover->setPosition(std::round((w - side) * 0.5F), pad);
       cell.m_cover->setCover(album.cover);
-      const float textX = std::round((w - side) * 0.5F);
+      cell.m_frame->setSize(side, side);
+      const float play = kPlaySide * s;
+      const float playAt = side - play - 8.0F * s;
+      cell.m_playBox->setSize(play, play);
+      cell.m_playBox->setPosition(playAt, playAt);
+      cell.m_play->setGlyphSize(18.0F * s);
+      cell.m_play->setPosition(
+          std::round(playAt + (play - 18.0F * s) * 0.5F), std::round(playAt + (play - 18.0F * s) * 0.5F)
+      );
+      for (Node* node :
+           {static_cast<Node*>(cell.m_frame), static_cast<Node*>(cell.m_playBox), static_cast<Node*>(cell.m_play)}) {
+        node->setVisible(hovered);
+      }
       cell.m_title->setText(album.title.empty() ? tr("apps.music.unknown-album") : album.title);
       cell.m_title->setFontSize(Style::fontSizeBody * s);
       cell.m_title->setFontWeight(FontWeight::SemiBold);
       cell.m_title->setColor(colorSpecFromRole(ColorRole::OnSurface));
       cell.m_title->setMaxWidth(side);
       cell.m_title->setMaxLines(1);
-      cell.m_title->setPosition(textX, pad + side + 6.0F * s);
+      cell.m_title->setPosition(0.0F, side + 8.0F * s);
       cell.m_artist->setText(joinDot({m_artistName(album), album.year > 0 ? std::to_string(album.year) : ""}));
       cell.m_artist->setFontSize(Style::fontSizeCaption * s);
       cell.m_artist->setColor(colorSpecFromRole(ColorRole::OnSurfaceVariant));
       cell.m_artist->setMaxWidth(side);
       cell.m_artist->setMaxLines(1);
-      cell.m_artist->setPosition(textX, pad + side + 26.0F * s);
+      cell.m_artist->setPosition(0.0F, side + 28.0F * s);
     }
 
   private:
+    static constexpr float kPlaySide = 40.0F;
+    [[nodiscard]] float coverSide(float w, float h) const {
+      return std::max(0.0F, std::min(w, h - kAlbumTextHeight * m_scale));
+    }
+
     const Model& m_model;
     std::vector<std::size_t> m_albums;
     float m_scale;
     std::function<std::string(const Album&)> m_artistName;
     std::function<void(std::size_t)> m_open;
+    std::function<void(std::size_t)> m_play;
   };
 
   // ── Bloque de letra ──────────────────────────────────────────────────────────────────────────────
@@ -510,7 +597,7 @@ namespace okaru::music {
 
       m_track = static_cast<RectNode*>(addChild(std::make_unique<RectNode>()));
       m_track->setStyle(style(colorForRole(ColorRole::Primary, 0.4F), thickness * 0.5F)); // pista inactiva: el color principal, tenue
-      m_track->setSize(0.0F, thickness);
+      m_track->setSize(width, thickness);
       m_track->setPosition(0.0F, cy - thickness * 0.5F);
 
       m_clip = addChild(std::make_unique<Node>());
@@ -933,6 +1020,9 @@ namespace okaru::music {
     }
     // Los índices de un detalle abierto y los órdenes calculados ya no valen.
     m_detail = {};
+    const auto stale = [](const Place& place) { return place.detail.kind != Detail::Kind::None; };
+    std::erase_if(m_past, stale);
+    std::erase_if(m_future, stale);
     m_sorted.clear();
     m_shownItem.clear();
     m_lyricsItem.clear(); // las canciones se rehicieron: la letra se vuelve a resolver
@@ -1158,6 +1248,9 @@ namespace okaru::music {
           m_playerToggle->setSelected(false);
           m_playerToggle->setTooltip(tr("apps.music.show-player"));
         }
+        if (m_dockFits && m_state.panel != 0) {
+          m_app.requestRebuild(); // la cola y la letra vuelven al panel acoplado
+        }
         m_app.invalidate();
       });
       return;
@@ -1284,6 +1377,7 @@ namespace okaru::music {
       );
     }
     if (m_animateLyrics && m_lyricsBlock != nullptr && m_lyricsBlock->lineCount() > 0) {
+      m_lyricAnimations = anim;
       // Renglón por renglón, cada uno sube con rebote un poco después del anterior.
       static constexpr float kLine = 460.0F;
       static constexpr float kStagger = 45.0F;
@@ -1310,31 +1404,52 @@ namespace okaru::music {
     m_animateOpen = m_animateTrack = m_animateLyrics = false;
   }
 
-  void MusicWindow::show(View view) {
+  void MusicWindow::show(View view) { go({.view = view}); }
+
+  void MusicWindow::open(Detail detail) { go({.view = m_view, .detail = detail, .playlist = m_playlistId}); }
+
+  void MusicWindow::go(const Place& place) {
+    const Place here{.view = m_view, .detail = m_detail, .playlist = m_playlistId};
+    if (place != here) {
+      m_past.push_back(here);
+      m_future.clear();
+    }
+    enter(place);
+  }
+
+  void MusicWindow::enter(const Place& place) {
     m_fullPlayer = false;
-    m_view = view;
-    m_detail = {};
+    m_view = place.view;
+    m_detail = place.detail;
+    m_playlistId = place.playlist;
     m_query.clear();
     m_app.requestRebuild();
   }
 
-  void MusicWindow::open(Detail detail) {
-    m_detail = detail;
-    m_query.clear();
-    m_app.requestRebuild();
+  bool MusicWindow::step(std::vector<Place>& from, std::vector<Place>& to) {
+    while (!from.empty()) {
+      const Place place = from.back();
+      from.pop_back();
+      if (place.view == View::Playlist && m_playlists.find(place.playlist) == nullptr) {
+        continue; // la borraron
+      }
+      to.push_back({.view = m_view, .detail = m_detail, .playlist = m_playlistId});
+      enter(place);
+      return true;
+    }
+    return false;
   }
 
   void MusicWindow::back() {
     if (!m_query.empty()) {
       m_query.clear();
-    } else if (m_detail.kind != Detail::Kind::None) {
-      m_detail = {};
-    } else if (m_view == View::Playlist) {
-      // Una lista no es un detalle: se vuelve a la vista desde la que se abrió.
-      m_view = m_returnView;
+      m_app.requestRebuild();
+    } else if (!step(m_past, m_future)) {
+      show(m_view == View::Playlist ? View::ForYou : m_view);
     }
-    m_app.requestRebuild();
   }
+
+  void MusicWindow::forward() { step(m_future, m_past); }
 
   std::vector<std::string> MusicWindow::pathsOf(const std::vector<std::size_t>& tracks) const {
     std::vector<std::string> items;
@@ -1384,11 +1499,17 @@ namespace okaru::music {
     // la barra de abajo.
     const bool queueChanged = m_playerTab == PlayerTab::Queue
         && (m_queueAdapter != nullptr ? m_queueAdapter->itemCount() : 0) != m_player.state().queue.size();
-    if (structural && m_fullPlayer && (queueChanged || m_player.currentItem() != m_fullPlayerItem)) {
-      const bool newTrack = m_player.currentItem() != m_fullPlayerItem;
+    if (structural && m_closing) {
+      m_closing = m_fullPlayer = false; // rehacer la escena cortaría el cierre a la mitad: se da por terminado
+    }
+    const bool newTrack = m_player.currentItem() != m_fullPlayerItem;
+    const bool home = m_view == View::ForYou && m_query.empty() && newTrack; // su tarjeta «En reproducción»
+    if (structural && (((m_fullPlayer || m_dock) && (queueChanged || newTrack)) || home)) {
+      m_fullPlayerItem = m_player.currentItem();
       m_scrollQueueToCurrent = newTrack;
       m_animateTrack = newTrack;
       m_animateLyrics = newTrack && m_playerTab == PlayerTab::Lyrics;
+      m_focusSearch = m_search != nullptr && m_app.input().focusedArea() == m_search->inputArea();
       m_app.requestRebuild();
       return;
     }
@@ -1478,12 +1599,15 @@ namespace okaru::music {
     m_durationLabel = nullptr;
     m_shownItem.clear();
     m_fullRoot = m_fullCover = m_fullInfo = m_fullPanel = nullptr;
+    cancelLyricAnimations(); // guardan índices de la letra que se va
     m_lyricsBlock = nullptr;
     m_lyricsView = nullptr;
     m_lyricLabelOf.clear();
     m_crossfadeLabel = nullptr;
     m_eqLabels.fill(nullptr);
     m_animScale = scale;
+    m_dock = m_dockFits = false;
+    m_queueAdapter.reset();
 
     if (m_app.fullscreen()) {
       m_windowWidth = width;
@@ -1513,9 +1637,16 @@ namespace okaru::music {
     m_rail = width < kRailBelow * scale;
     const float sidebar = (m_rail ? kRailWidth : kSidebarWidth) * scale;
     const float bodyHeight = std::max(0.0F, height - header - bottom);
+    m_dockFits = width >= kDockFrom * scale;
+    m_dock = m_dockFits && m_state.panel != 0 && !m_fullPlayer;
+    const float dock = m_dockFits && m_state.panel != 0 ? kDockWidth * scale : 0.0F;
 
     auto root = ui::node({.width = width, .height = height});
     root->addChild(ui::box({.fill = colorSpecFromRole(ColorRole::Surface), .width = width, .height = height}));
+    // La barra lateral es una sola columna desde el borde de arriba, con el nombre dentro.
+    root->addChild(
+        ui::box({.fill = colorSpecFromRole(ColorRole::SurfaceContainerLow), .width = sidebar, .height = header})
+    );
     Node* headerNode = root->addChild(buildHeader(width, scale));
     m_app.setDragNode(headerNode);
 
@@ -1524,9 +1655,30 @@ namespace okaru::music {
     auto library = ui::node({.width = width, .height = bodyHeight});
     library->setPosition(0.0F, header);
     library->addChild(buildSidebar(bodyHeight, scale));
-    auto content = buildContent(std::max(0.0F, width - sidebar), bodyHeight, scale);
+    auto content = buildContent(std::max(0.0F, width - sidebar - dock), bodyHeight, scale);
     content->setPosition(sidebar, 0.0F);
     library->addChild(std::move(content));
+    if (dock > 0.0F) {
+      // Con el reproductor completo abierto la cola y la letra están en él: aquí queda solo el fondo.
+      auto panel = ui::column({
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceSm * scale,
+          .padding = Style::spaceMd * scale,
+          .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
+          .width = dock,
+          .height = bodyHeight,
+      });
+      if (m_dock) {
+        m_playerTab = m_state.panel == 2 ? PlayerTab::Lyrics : PlayerTab::Queue;
+        m_fullPlayerItem = m_player.currentItem();
+        if (m_fullPlayerItem != m_lyricsItem) {
+          resolveLyrics();
+        }
+        buildPanel(*panel, dock - Style::spaceMd * 2.0F * scale, scale);
+      }
+      panel->setPosition(width - dock, 0.0F);
+      library->addChild(std::move(panel));
+    }
     m_libraryView = root->addChild(std::move(library));
     if (m_fullPlayer) {
       m_libraryView->setVisible(m_animateOpen);
@@ -1538,6 +1690,9 @@ namespace okaru::music {
     auto now = buildNowPlaying(width, scale);
     now->setPosition(0.0F, height - bottom);
     root->addChild(std::move(now));
+    auto line = hairline(width, Style::hairlineWidth);
+    line->setPosition(0.0F, height - bottom);
+    root->addChild(std::move(line));
     if (!m_menu.empty()) {
       root->addChild(buildMenu(width, height, scale));
     }
@@ -1549,47 +1704,71 @@ namespace okaru::music {
   }
 
   std::unique_ptr<Node> MusicWindow::buildHeader(float width, float scale) {
-    // «Valandy» empieza donde los íconos de la barra lateral (su margen + el del botón) y la búsqueda donde empieza
-    // el contenido; con la barra angosta el nombre no cabe y solo queda su hueco.
-    const float edge = (Style::spaceSm + Style::spaceMd) * scale;
-    const float gap = Style::spaceSm * scale;
+    // El nombre, sobre la barra lateral (angosta: su inicial); el resto empieza donde el contenido.
+    const float gap = Style::spaceXs * scale;
     const float sidebar = (m_rail ? kRailWidth : kSidebarWidth) * scale;
-    const float titleWidth = std::max(0.0F, sidebar + Style::spaceLg * scale - edge - gap);
+    const float edge = Style::spaceMd * scale;
     auto header = ui::row({
         .align = FlexAlign::Center,
         .gap = gap,
-        .paddingH = edge,
         .width = width,
         .height = kHeaderHeight * scale,
     });
-    header->addChild(ui::row(
-        {.align = FlexAlign::Center, .width = titleWidth},
-        ui::label({
-            .text = m_rail ? std::string() : tr("apps.music.title"),
-            .fontSize = (m_titleFont.empty() ? Style::fontSizeTitle : 30.0F) * scale,
-            .fontWeight = m_titleFont.empty() ? FontWeight::SemiBold : FontWeight::Normal,
-            .fontFamily = m_titleFont.empty() ? std::optional<std::string>{} : std::optional<std::string>{m_titleFont},
-            .maxLines = 1,
+    const std::string name = tr("apps.music.title");
+    header->addChild(
+        ui::row(
+            {
+                .align = FlexAlign::Center,
+                .justify = m_rail ? FlexJustify::Center : FlexJustify::Start,
+                .width = sidebar + edge - gap,
+            },
+            ui::node({.width = m_rail ? 0.0F : 20.0F * scale}),
+            ui::label({
+                .text = m_rail ? name.substr(0, 1) : name,
+                .fontSize = (m_titleFont.empty() ? Style::fontSizeTitle : 30.0F) * scale,
+                .fontWeight = m_titleFont.empty() ? FontWeight::SemiBold : FontWeight::Normal,
+                .fontFamily =
+                    m_titleFont.empty() ? std::optional<std::string>{} : std::optional<std::string>{m_titleFont},
+                .maxLines = 1,
+            })
+        )
+    );
+    header->addChild(
+        ui::button({
+            .glyph = "arrow-left",
+            .enabled = !m_query.empty() || !m_past.empty() || m_detail.kind != Detail::Kind::None,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = tr("apps.music.back"),
+            .onClick = [this] { back(); },
         })
-    ));
+    );
+    header->addChild(
+        ui::button({
+            .glyph = "arrow-right",
+            .enabled = !m_future.empty(),
+            .variant = ButtonVariant::Ghost,
+            .tooltip = tr("apps.music.forward"),
+            .onClick = [this] { forward(); },
+        })
+    );
+    header->addChild(ui::node({.width = gap}));
     header->addChild(
         ui::input({
             .out = &m_search,
             .value = m_query,
             .placeholder = tr("apps.music.search"),
             .clearButtonEnabled = true,
-            .width = std::min(420.0F * scale, width * 0.45F),
-            .onChange =
-                [this](const std::string& value) {
-                  if (value == m_query) {
-                    return;
-                  }
-                  m_query = value;
-                  m_fullPlayer = false;
-                  m_focusSearch = true;
-                  searchYouTube();
-                  m_app.requestRebuild();
-                },
+            .width = std::min(440.0F * scale, width * 0.4F),
+            .onChange = [this](const std::string& value) {
+              if (value == m_query) {
+                return;
+              }
+              m_query = value;
+              m_fullPlayer = false;
+              m_focusSearch = true;
+              searchYouTube();
+              m_app.requestRebuild();
+            },
         })
     );
     header->addChild(ui::node({.flexGrow = 1.0F}));
@@ -1620,50 +1799,77 @@ namespace okaru::music {
             .onClick = [this] { m_app.quit(); },
         })
     );
+    header->addChild(ui::node({.width = Style::spaceSm * scale}));
     return header;
   }
 
   std::unique_ptr<Node> MusicWindow::buildSidebar(float height, float scale) {
-    // Filas altas y con aire, como los módulos de Ajustes (OKARU 2026-11).
-    const float rowHeight = 42.0F * scale;
-    const float rowGlyph = 18.0F * scale;
-    const float rowInset = 10.0F * scale;
+    const float width = (m_rail ? kRailWidth : kSidebarWidth) * scale;
+    const float inner = width - Style::spaceSm * 2.0F * scale;
     auto side = ui::column({
         .align = FlexAlign::Stretch,
-        .gap = 4.0F * scale,
+        .gap = 2.0F * scale,
         .padding = Style::spaceSm * scale,
         .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
-        .width = (m_rail ? kRailWidth : kSidebarWidth) * scale,
+        .width = width,
         .height = height,
     });
-    // Angosta: solo iconos, con el nombre en el tooltip.
-    const auto entryButton = [&](const char* glyph, const char* key, bool active, std::function<void()> onClick) {
-      return ui::button({
-          .text = m_rail ? std::optional<std::string>{} : std::optional<std::string>{tr(key)},
-          .glyph = glyph,
-          .glyphSize = rowGlyph,
-          .controlHeight = rowHeight,
-          .selected = active,
-          .contentAlign = m_rail ? ButtonContentAlign::Center : ButtonContentAlign::Start,
-          .variant = active ? ButtonVariant::Secondary : ButtonVariant::Ghost,
-          .tooltip = m_rail ? std::optional<std::string>{tr(key)} : std::nullopt,
-          .paddingH = rowInset,
-          .gap = rowInset,
-          .onClick = std::move(onClick),
+    // Marca de acento solo en el lugar abierto, como los módulos de Ajustes. Angosta: icono, con el nombre en el
+    // tooltip.
+    const auto place = [&](const char* glyph, const std::string& name, bool active, std::function<void()> onClick) {
+      return ui::row(
+          {.align = FlexAlign::Stretch},
+          ui::box({
+              .fill = active ? colorSpecFromRole(ColorRole::Primary) : clearColorSpec(),
+              .width = Style::accentMarkWidth * scale,
+          }),
+          ui::button({
+              .text = m_rail ? std::optional<std::string>{} : std::optional<std::string>{name},
+              .glyph = glyph,
+              .glyphSize = 18.0F * scale,
+              .controlHeight = 36.0F * scale,
+              .selected = active,
+              .contentAlign = m_rail ? ButtonContentAlign::Center : ButtonContentAlign::Start,
+              .variant = ButtonVariant::Ghost,
+              .tooltip = m_rail ? std::optional<std::string>{name} : std::nullopt,
+              .paddingH = (m_rail ? Style::spaceXs : Style::spaceMd) * scale,
+              .gap = Style::spaceMd * scale,
+              .flexGrow = 1.0F,
+              .onClick = std::move(onClick),
+          })
+      );
+    };
+    const auto library = [&](View view, const char* glyph, const char* key) {
+      return place(glyph, tr(key), m_view == view && m_query.empty(), [this, view] { show(view); });
+    };
+    // Título de grupo, más cerca de lo suyo que de lo anterior; angosta, una línea.
+    const auto group = [&](const char* key, std::unique_ptr<Node> action = nullptr) -> std::unique_ptr<Node> {
+      if (m_rail) {
+        return ui::column(
+            {.align = FlexAlign::Stretch, .paddingV = Style::spaceSm * scale}, hairline(inner, Style::hairlineWidth)
+        );
+      }
+      auto row = ui::row({
+          .align = FlexAlign::Center,
+          .width = inner,
+          .height = 28.0F * scale,
       });
+      row->addChild(ui::node({.width = (Style::spaceMd + Style::accentMarkWidth) * scale}));
+      row->addChild(
+          ui::label({
+              .text = tr(key),
+              .fontSize = Style::fontSizeCaption * scale,
+              .fontWeight = FontWeight::SemiBold,
+              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              .flexGrow = 1.0F,
+          })
+      );
+      if (action != nullptr) {
+        row->addChild(std::move(action));
+      }
+      return ui::column({.align = FlexAlign::Stretch}, ui::node({.height = Style::spaceMd * scale}), std::move(row));
     };
-    struct Entry {
-      View view;
-      const char* glyph;
-      const char* key;
-    };
-    constexpr std::array<Entry, 5> kEntries{{
-        {View::ForYou, "sparkles", "apps.music.for-you.title"},
-        {View::Albums, "disc", "apps.music.albums"},
-        {View::Artists, "users", "apps.music.artists"},
-        {View::Songs, "music", "apps.music.songs"},
-        {View::Genres, "category", "apps.music.genres"},
-    }};
+
     // Origen que se explora: todo, este equipo o un servidor (solo si hay alguno).
     if (!m_rail && !m_state.servers.empty()) {
       std::vector<std::string> options{tr("apps.music.source.all"), tr("apps.music.source.local")};
@@ -1673,61 +1879,60 @@ namespace okaru::music {
         ids.push_back(server.id);
       }
       const auto selected = static_cast<std::size_t>(std::ranges::find(ids, m_state.source) - ids.begin());
-      side->addChild(ui::select({
-          .options = std::move(options),
-          .selectedIndex = selected < ids.size() ? selected : 0,
-          .width = kSidebarWidth * scale - Style::spaceSm * 2.0F * scale,
-          .onSelectionChanged =
-              [this, ids](std::size_t index, std::string_view) {
+      side->addChild(
+          ui::select({
+              .options = std::move(options),
+              .selectedIndex = selected < ids.size() ? selected : 0,
+              .width = inner,
+              .onSelectionChanged = [this, ids](std::size_t index, std::string_view) {
                 if (index < ids.size()) {
                   // Fuera del cambio de selección: la escena se rehace entera.
                   DeferredCall::callLater([this, id = ids[index]] { setSource(id); });
                 }
               },
-      }));
+          })
+      );
       side->addChild(ui::node({.height = Style::spaceXs * scale}));
     }
-    for (const auto& entry : kEntries) {
-      const bool active = m_view == entry.view && m_query.empty();
-      side->addChild(entryButton(entry.glyph, entry.key, active, [this, view = entry.view] { show(view); }));
-    }
-    // Listas: Favoritas primero, luego las propias, y crear una nueva.
-    side->addChild(ui::node({.height = Style::spaceMd * scale}));
-    if (!m_rail) {
-      side->addChild(ui::label({
-          .text = tr("apps.music.playlists"),
-          .fontSize = Style::fontSizeCaption * scale,
-          .fontWeight = FontWeight::SemiBold,
-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-      }));
-    }
-    auto lists = ui::scrollView({.contentScale = scale, .flexGrow = 1.0F});
-    auto column = ui::column({.align = FlexAlign::Stretch, .gap = 4.0F * scale, .width = (m_rail ? kRailWidth : kSidebarWidth) * scale - Style::spaceSm * 2.0F * scale});
+    side->addChild(library(View::ForYou, "home", "apps.music.for-you.title"));
+    side->addChild(group("apps.music.settings.section.library"));
+    side->addChild(library(View::Songs, "music", "apps.music.songs"));
+    side->addChild(library(View::Albums, "disc", "apps.music.albums"));
+    side->addChild(library(View::Artists, "users", "apps.music.artists"));
+    side->addChild(library(View::Genres, "category", "apps.music.genres"));
+    side->addChild(group(
+        "apps.music.playlists",
+        ui::button({
+            .glyph = "plus",
+            .glyphSize = 16.0F * scale,
+            .controlHeight = 28.0F * scale,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = tr("apps.music.playlist.new"),
+            .onClick = [this] { openDialog(Dialog::NewPlaylist); },
+        })
+    ));
+    // Listas: Favoritas primero, luego las propias.
+    auto lists = ui::scrollView(
+        {.state = &m_sidebarScroll, .contentScale = scale, .scrollbarVisible = !m_rail, .flexGrow = 1.0F}
+    );
+    auto column = ui::column({.align = FlexAlign::Stretch, .gap = 2.0F * scale, .width = inner});
     for (const Playlist& list : m_playlists.all()) {
       if (!showsPlaylist(list)) {
         continue;
       }
       const bool active = m_view == View::Playlist && m_playlistId == list.id && m_query.empty();
-      const std::string name = playlistName(list);
-      column->addChild(ui::button({
-          .text = m_rail ? std::optional<std::string>{} : std::optional<std::string>{name},
-          .glyph = list.favorites ? "heart" : "playlist",
-          .glyphSize = rowGlyph,
-          .controlHeight = rowHeight,
-          .selected = active,
-          .contentAlign = m_rail ? ButtonContentAlign::Center : ButtonContentAlign::Start,
-          .variant = active ? ButtonVariant::Secondary : ButtonVariant::Ghost,
-          .tooltip = name,
-          .paddingH = rowInset,
-          .gap = rowInset,
-          .onClick = [this, id = list.id] { openPlaylist(id); },
+      column->addChild(place(list.favorites ? "heart" : "playlist", playlistName(list), active, [this, id = list.id] {
+        openPlaylist(id);
       }));
     }
-    column->addChild(entryButton("playlist-add", "apps.music.playlist.new", false, [this] { openDialog(Dialog::NewPlaylist); }));
+    if (m_rail) { // sin título de grupo no hay «+»
+      column->addChild(place("playlist-add", tr("apps.music.playlist.new"), false, [this] {
+        openDialog(Dialog::NewPlaylist);
+      }));
+    }
     lists->content()->addChild(std::move(column));
     side->addChild(std::move(lists));
-    const bool settings = m_view == View::Settings && m_query.empty();
-    side->addChild(entryButton("settings", "apps.music.settings.title", settings, [this] { show(View::Settings); }));
+    side->addChild(library(View::Settings, "settings", "apps.music.settings.title"));
     return side;
   }
 
@@ -1814,7 +2019,13 @@ namespace okaru::music {
     rows.reserve(tracks.size());
     for (std::size_t i = 0; i < tracks.size(); ++i) {
       const Track& track = m_model.tracks[tracks[i]];
-      rows.push_back({.track = &track, .item = track.path, .number = numbers ? track.number : static_cast<int>(i + 1)});
+      rows.push_back(
+          {.track = &track,
+           .item = track.path,
+           .number = numbers ? track.number : static_cast<int>(i + 1),
+           .origin = {},
+           .album = !numbers}
+      );
     }
     auto items = std::make_shared<std::vector<std::size_t>>(std::move(tracks));
     m_trackAdapter = std::make_unique<TrackListAdapter>(
@@ -1839,49 +2050,61 @@ namespace okaru::music {
     });
   }
 
-  std::unique_ptr<Node> MusicWindow::buildAlbums(std::vector<std::size_t> albums, float scale) {
+  std::unique_ptr<Node> MusicWindow::buildAlbums(std::vector<std::size_t> albums, float width, float scale) {
     m_albumAdapter = std::make_unique<AlbumGridAdapter>(
         m_model, std::move(albums), scale, [this](const Album& album) { return albumArtistName(album); },
-        [this](std::size_t album) { open({.kind = Detail::Kind::Album, .index = album}); }
+        [this](std::size_t album) { open({.kind = Detail::Kind::Album, .index = album}); },
+        [this](std::size_t album) {
+          if (album < m_model.albums.size()) {
+            playItems(pathsOf(m_model.albums[album].tracks), 0, false);
+          }
+        }
     );
+    // Carátulas a todo el ancho de su columna: el alto de la celda sale del ancho.
+    const float gap = Style::spaceLg * scale;
+    const float available = std::max(1.0F, width - 16.0F * scale); // sin la barra de desplazamiento
+    const float columns = std::max(1.0F, std::floor((available + gap) / (kAlbumMinWidth * scale + gap)));
+    const float cell = (available + gap) / columns - gap;
     return ui::virtualGridView({
         .state = &m_scroll[scrollKey(m_view, static_cast<int>(m_detail.kind), m_detail.index, false)],
         .contentScale = scale,
-        .minCellWidth = kAlbumMinWidth * scale,
-        .cellHeight = (kAlbumMinWidth + kAlbumTextHeight) * scale,
-        .columnGap = Style::spaceXs * scale,
-        .rowGap = Style::spaceXs * scale,
+        .columns = static_cast<std::size_t>(columns),
+        .cellHeight = std::floor(cell) + kAlbumTextHeight * scale,
+        .squareCells = false,
+        .columnGap = gap,
+        .rowGap = gap,
         .adapter = m_albumAdapter.get(),
         .flexGrow = 1.0F,
     });
   }
 
   std::unique_ptr<Node> MusicWindow::buildDetailHeader(
-      const std::string& cover, std::string title, std::string subtitle, std::vector<std::string> items, float width,
-      float scale, std::unique_ptr<Node> extra
+      const char* glyph, const char* kind, const std::string& cover, std::string title, std::string subtitle,
+      std::vector<std::string> items, float width, float scale, std::unique_ptr<Node> extra
   ) {
-    auto header = ui::row({.align = FlexAlign::Center, .gap = Style::spaceLg * scale, .width = width});
-    header->addChild(
-        ui::button({
-            .glyph = "arrow-left",
-            .variant = ButtonVariant::Ghost,
-            .tooltip = tr("apps.music.back"),
-            .onClick = [this] { back(); },
+    auto header = ui::row({.align = FlexAlign::End, .gap = Style::spaceLg * scale, .width = width});
+    const float coverSide = (width < 560.0F * scale ? 112.0F : kDetailCover) * scale;
+    const float infoWidth = std::max(0.0F, width - coverSide - Style::spaceLg * scale);
+    auto image = std::make_unique<CoverImage>();
+    image->setPlaceholder(glyph);
+    image->setSize(coverSide, coverSide);
+    image->setCover(cover);
+    header->addChild(std::move(image));
+    auto info = ui::column({.align = FlexAlign::Start, .gap = Style::spaceXs * scale, .width = infoWidth});
+    info->addChild(
+        ui::label({
+            .text = tr(kind),
+            .fontSize = Style::fontSizeCaption * scale,
+            .fontWeight = FontWeight::SemiBold,
+            .color = colorSpecFromRole(ColorRole::Primary),
         })
     );
-    if (!cover.empty()) {
-      auto image = std::make_unique<CoverImage>();
-      const float coverSide = (width < 560.0F * scale ? 96.0F : kDetailCover) * scale;
-      image->setSize(coverSide, coverSide);
-      image->setCover(cover);
-      header->addChild(std::move(image));
-    }
-    auto info = ui::column({.align = FlexAlign::Start, .gap = Style::spaceXs * scale, .flexGrow = 1.0F});
     info->addChild(
         ui::label({
             .text = std::move(title),
-            .fontSize = Style::fontSizeHeader * scale,
+            .fontSize = Style::fontSizeDisplay * scale,
             .fontWeight = FontWeight::SemiBold,
+            .maxWidth = infoWidth,
             .maxLines = 2,
         })
     );
@@ -1890,9 +2113,11 @@ namespace okaru::music {
             .text = std::move(subtitle),
             .fontSize = Style::fontSizeBody * scale,
             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            .maxWidth = infoWidth,
             .maxLines = 1,
         })
     );
+    info->addChild(ui::node({.height = Style::spaceXs * scale}));
     auto shared = std::make_shared<std::vector<std::string>>(std::move(items));
     auto buttons = ui::row({.align = FlexAlign::Center, .gap = Style::spaceXs * scale});
     buttons->addChild(
@@ -2023,24 +2248,31 @@ namespace okaru::music {
     m_trackAdapter.reset();
     m_albumAdapter.reset();
     m_nameAdapter.reset();
-    const float pad = Style::spaceLg * scale;
+    const float pad = (m_rail ? Style::spaceLg : kPageMargin) * scale;
     const float inner = std::max(0.0F, width - pad * 2.0F);
     auto content = ui::column({
         .align = FlexAlign::Stretch,
-        .gap = Style::spaceMd * scale,
+        .gap = 20.0F * scale,
         .padding = pad,
         .width = width,
         .height = height,
     });
     const auto title = [&](std::string text, std::string caption) {
-      auto row = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .width = inner});
-      row->addChild(ui::label({.text = std::move(text), .fontSize = Style::fontSizeHeader * scale, .fontWeight = FontWeight::SemiBold}));
+      auto row = ui::row({.align = FlexAlign::End, .gap = Style::spaceSm * scale, .width = inner});
       row->addChild(
-          ui::label({
-              .text = std::move(caption),
-              .fontSize = Style::fontSizeCaption * scale,
-              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-          })
+          ui::column(
+              {.align = FlexAlign::Start, .gap = 2.0F * scale},
+              ui::label(
+                  {.text = std::move(text),
+                   .fontSize = Style::fontSizeDisplay * scale,
+                   .fontWeight = FontWeight::SemiBold}
+              ),
+              ui::label({
+                  .text = std::move(caption),
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+              })
+          )
       );
       return row;
     };
@@ -2074,7 +2306,7 @@ namespace okaru::music {
     if (m_view == View::Settings) {
       return buildSettings(width, height, scale);
     }
-    if (m_view == View::ForYou) {
+    if (m_view == View::ForYou && (!m_model.tracks.empty() || youTubeServer() != nullptr)) {
       return buildForYou(width, height, scale);
     }
     if (m_model.tracks.empty()) {
@@ -2085,7 +2317,8 @@ namespace okaru::music {
     case Detail::Kind::Album: {
       const Album& album = m_model.albums[m_detail.index];
       content->addChild(buildDetailHeader(
-          album.cover, album.title.empty() ? tr("apps.music.unknown-album") : album.title,
+          "disc", "apps.music.kind.album", album.cover,
+          album.title.empty() ? tr("apps.music.unknown-album") : album.title,
           joinDot(
               {albumArtistName(album), album.year > 0 ? std::to_string(album.year) : "",
                trp("apps.music.song-count", static_cast<long>(album.tracks.size())), totalDuration(album.duration)}
@@ -2108,20 +2341,22 @@ namespace okaru::music {
         }
       }
       content->addChild(buildDetailHeader(
-          artist.cover, artist.name.empty() ? tr("apps.music.unknown-artist") : artist.name,
+          "user", "apps.music.kind.artist", artist.cover,
+          artist.name.empty() ? tr("apps.music.unknown-artist") : artist.name,
           joinDot(
               {trp("apps.music.album-count", static_cast<long>(artist.albums.size())),
                trp("apps.music.song-count", static_cast<long>(artist.trackCount))}
           ),
           pathsOf(tracks), inner, scale
       ));
-      content->addChild(buildAlbums(artist.albums, scale));
+      content->addChild(buildAlbums(artist.albums, inner, scale));
       return content;
     }
     case Detail::Kind::Genre: {
       const Genre& genre = m_model.genres[m_detail.index];
       content->addChild(buildDetailHeader(
-          "", genre.name, trp("apps.music.song-count", static_cast<long>(genre.tracks.size())), pathsOf(genre.tracks), inner, scale
+          "category", "apps.music.kind.genre", "", genre.name,
+          trp("apps.music.song-count", static_cast<long>(genre.tracks.size())), pathsOf(genre.tracks), inner, scale
       ));
       content->addChild(buildTracks(genre.tracks, false, scale));
       return content;
@@ -2136,7 +2371,7 @@ namespace okaru::music {
       heading->addChild(ui::node({.flexGrow = 1.0F}));
       heading->addChild(buildSortControls(scale));
       content->addChild(std::move(heading));
-      content->addChild(buildAlbums(sorted(), scale));
+      content->addChild(buildAlbums(sorted(), inner, scale));
       break;
     }
     case View::Artists: {
@@ -2242,13 +2477,17 @@ namespace okaru::music {
             .onClick =
                 [this, id] {
                   m_playlists.remove(id);
-                  show(View::Albums);
+                  back();
                 },
         }));
       }
       content->addChild(buildDetailHeader(
+          list->favorites ? "heart" : "playlist", "apps.music.kind.playlist",
           tracks.empty() ? "" : trackForItem(tracks.front())->cover, playlistName(*list),
-          joinDot({trp("apps.music.song-count", static_cast<long>(tracks.size())), tracks.empty() ? "" : totalDuration(duration)}),
+          joinDot(
+              {trp("apps.music.song-count", static_cast<long>(tracks.size())),
+               tracks.empty() ? "" : totalDuration(duration)}
+          ),
           tracks, inner, scale, std::move(extra)
       ));
       if (tracks.empty()) {
@@ -2269,32 +2508,57 @@ namespace okaru::music {
   std::unique_ptr<Node> MusicWindow::buildNowPlaying(float width, float scale) {
     const auto& state = m_player.state();
     const float height = kNowPlayingHeight * scale;
+    const float pad = Style::spaceMd * scale;
+    // Tres zonas: la canción, el transporte y lo demás. Con sitio, las de los lados miden igual y el transporte queda
+    // al centro de la ventana; angosta, la canción se lleva lo que sobra.
+    const bool showVolume = width >= kVolumeSliderFrom * scale;
+    const bool showExtras = width >= kBarExtrasFrom * scale;
+    const float rightWidth = (showVolume ? 370.0F : showExtras ? 250.0F : 168.0F) * scale;
+    const float leftWidth =
+        showExtras ? rightWidth : std::max(108.0F * scale, width - pad * 4.0F - rightWidth - 240.0F * scale);
+    const float centerWidth = std::max(0.0F, width - pad * 4.0F - leftWidth - rightWidth);
     auto bar = ui::row({
         .align = FlexAlign::Center,
-        .gap = Style::spaceMd * scale,
-        .paddingH = Style::spaceMd * scale,
-        .fill = colorSpecFromRole(ColorRole::SurfaceContainer),
+        .gap = pad,
+        .paddingH = pad,
+        .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
         .width = width,
         .height = height,
     });
 
-    // Carátula y título: un clic abre (o cierra) el reproductor a pantalla completa.
-    const float side = height - Style::spaceMd * 2.0F * scale;
-    // Angosta: sin título al lado de la carátula ni barra de volumen; la de tiempo usa lo que queda.
-    const bool showInfo = width >= kSongInfoFrom * scale;
-    const bool showVolume = width >= kVolumeSliderFrom * scale;
-    const float infoWidth = showInfo ? std::clamp(width * 0.22F, 120.0F * scale, 300.0F * scale) : 0.0F;
-    auto song = ui::row({.align = FlexAlign::Center, .gap = Style::spaceMd * scale});
+    // La canción: carátula y título (un clic abre o cierra el reproductor completo) y «me gusta».
+    const float side = height - pad * 2.0F;
+    const float infoWidth = leftWidth - side - pad - 44.0F * scale;
+    auto left = ui::row({.align = FlexAlign::Center, .gap = Style::spaceXs * scale, .width = leftWidth});
+    auto song = ui::row({.align = FlexAlign::Center, .gap = pad});
     auto cover = std::make_unique<CoverImage>();
     cover->setSize(side, side);
     m_nowCover = cover.get();
     song->addChild(std::move(cover));
-    auto info = ui::column({.align = FlexAlign::Start, .gap = 2.0F * scale, .width = infoWidth});
-    info->addChild(ui::label({.out = &m_nowTitle, .text = "", .fontSize = Style::fontSizeBody * scale, .fontWeight = FontWeight::SemiBold, .maxWidth = infoWidth, .maxLines = 1}));
-    info->addChild(ui::label({.out = &m_nowArtist, .text = "", .fontSize = Style::fontSizeCaption * scale, .color = colorSpecFromRole(ColorRole::OnSurfaceVariant), .maxWidth = infoWidth, .maxLines = 1}));
-    if (showInfo) {
-      song->addChild(std::move(info));
-    }
+    song->addChild(
+        ui::column(
+            {.align = FlexAlign::Start,
+             .gap = 2.0F * scale,
+             .width = std::max(0.0F, infoWidth),
+             .visible = infoWidth >= 80.0F * scale},
+            ui::label(
+                {.out = &m_nowTitle,
+                 .text = tr("apps.music.nothing-playing"),
+                 .fontSize = Style::fontSizeBody * scale,
+                 .fontWeight = FontWeight::SemiBold,
+                 .maxWidth = std::max(1.0F, infoWidth),
+                 .maxLines = 1}
+            ),
+            ui::label(
+                {.out = &m_nowArtist,
+                 .text = "",
+                 .fontSize = Style::fontSizeCaption * scale,
+                 .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                 .maxWidth = std::max(1.0F, infoWidth),
+                 .maxLines = 1}
+            )
+        )
+    );
     const std::string current = m_player.currentItem();
     auto songArea = ui::inputArea({
         .tooltip = m_fullPlayer ? tr("apps.music.hide-player") : tr("apps.music.show-player"),
@@ -2305,20 +2569,26 @@ namespace okaru::music {
       songNode->layout(*renderer);
       songArea->setSize(songNode->width(), songNode->height());
     }
-    bar->addChild(std::move(songArea));
+    left->addChild(std::move(songArea));
+    left->addChild(
+        ui::button({
+            .out = &m_likeButton,
+            .glyph = m_playlists.liked(current) ? "heart-filled" : "heart",
+            .enabled = currentTrack() != nullptr,
+            .variant = ButtonVariant::Ghost,
+            .tooltip = tr("apps.music.like"),
+            .onClick = [this] {
+              if (currentTrack() != nullptr) {
+                toggleLike(m_player.currentItem());
+              }
+            },
+        })
+    );
+    bar->addChild(std::move(left));
 
-    // Controles y barra de tiempo.
-    auto center = ui::column({.align = FlexAlign::Center, .gap = 2.0F * scale, .flexGrow = 1.0F});
+    // Transporte y barra de tiempo.
+    auto center = ui::column({.align = FlexAlign::Center, .width = centerWidth});
     auto buttons = ui::row({.align = FlexAlign::Center, .gap = Style::spaceXs * scale});
-    // Agregar a una lista (a la izquierda, contrapeso del corazón: reproducir queda centrado sobre la barra).
-    buttons->addChild(ui::button({
-        .out = &m_addToButton,
-        .glyph = "playlist-add",
-        .enabled = currentTrack() != nullptr,
-        .variant = ButtonVariant::Ghost,
-        .tooltip = tr("apps.music.menu.add-to-playlist"),
-        .onClick = [this] { openAddToPlaylist(); },
-    }));
     buttons->addChild(
         ui::button({
             .out = &m_shuffleButton,
@@ -2358,34 +2628,16 @@ namespace okaru::music {
             .glyph = "repeat",
             .variant = ButtonVariant::Ghost,
             .tooltip = tr("apps.music.repeat"),
-            .onClick =
-                [this] {
-                  const Repeat next = m_player.repeat() == Repeat::Off ? Repeat::All
-                      : m_player.repeat() == Repeat::All               ? Repeat::One
-                                                                       : Repeat::Off;
-                  m_player.setRepeat(next);
-                },
+            .onClick = [this] {
+              const Repeat next = m_player.repeat() == Repeat::Off ? Repeat::All
+                  : m_player.repeat() == Repeat::All               ? Repeat::One
+                                                                   : Repeat::Off;
+              m_player.setRepeat(next);
+            },
         })
     );
-    // Me gusta, junto a los controles.
-    buttons->addChild(ui::button({
-        .out = &m_likeButton,
-        .glyph = m_playlists.liked(current) ? "heart-filled" : "heart",
-        .enabled = currentTrack() != nullptr,
-        .variant = ButtonVariant::Ghost,
-        .tooltip = tr("apps.music.like"),
-        .onClick =
-            [this] {
-              if (currentTrack() != nullptr) {
-                toggleLike(m_player.currentItem());
-              }
-            },
-    }));
     center->addChild(std::move(buttons));
-    // Lo que ocupan los demás: carátula y título, volumen, el botón del reproductor, márgenes y separaciones.
-    const float others = side + infoWidth + (showVolume ? 150.0F : 40.0F) * scale + 40.0F * scale
-        + Style::spaceMd * 7.0F * scale;
-    const float timelineWidth = std::clamp(width - others, 120.0F * scale, 560.0F * scale);
+    const float timelineWidth = std::min(centerWidth, 640.0F * scale);
     center->addChild(
         ui::row(
             {.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .width = timelineWidth},
@@ -2407,42 +2659,72 @@ namespace okaru::music {
     );
     bar->addChild(std::move(center));
 
-    // Volumen.
-    bar->addChild(
+    // Paneles, volumen y reproductor completo.
+    auto right = ui::row(
+        {.align = FlexAlign::Center, .justify = FlexJustify::End, .gap = Style::spaceXs * scale, .width = rightWidth}
+    );
+    if (showExtras) {
+      right->addChild(
+          ui::button({
+              .out = &m_addToButton,
+              .glyph = "playlist-add",
+              .enabled = currentTrack() != nullptr,
+              .variant = ButtonVariant::Ghost,
+              .tooltip = tr("apps.music.menu.add-to-playlist"),
+              .onClick = [this] { openAddToPlaylist(); },
+          })
+      );
+    }
+    const auto panelButton = [&](PlayerTab tab, const char* glyph, const char* key) {
+      return ui::button({
+          .glyph = glyph,
+          .selected = m_dock && m_playerTab == tab,
+          .variant = ButtonVariant::Ghost,
+          .tooltip = tr(key),
+          .onClick = [this, tab] { togglePanel(tab); },
+      });
+    };
+    right->addChild(panelButton(PlayerTab::Lyrics, "microphone-2", "apps.music.lyrics"));
+    right->addChild(panelButton(PlayerTab::Queue, "playlist", "apps.music.queue"));
+    right->addChild(
         ui::button({
-            .glyph = state.muted || state.volume <= 0.0 ? "volume-off" : state.volume < 50.0 ? "volume-2" : "volume",
+            .glyph = state.muted || state.volume <= 0.0 ? "volume-off"
+                : state.volume < 50.0                   ? "volume-2"
+                                                        : "volume",
             .variant = ButtonVariant::Ghost,
             .tooltip = state.muted ? tr("apps.music.unmute") : tr("apps.music.mute"),
-            .onClick =
-                [this] {
-                  m_player.setMuted(!m_player.state().muted);
-                  m_app.requestRebuild();
-                },
+            .onClick = [this] {
+              m_player.setMuted(!m_player.state().muted);
+              m_app.requestRebuild();
+            },
         })
     );
-    bar->addChild(
+    right->addChild(
         ui::slider({
             .minValue = 0.0,
             .maxValue = 100.0,
             .value = state.muted ? 0.0 : state.volume,
-            .width = 110.0F * scale,
+            .width = 100.0F * scale,
             .visible = showVolume,
-            .onValueChanged =
-                [this](double value) {
-                  m_player.setVolume(value);
-                  if (m_player.state().muted) {
-                    m_player.setMuted(false);
-                  }
-                },
+            .onValueChanged = [this](double value) {
+              m_player.setVolume(value);
+              if (m_player.state().muted) {
+                m_player.setMuted(false);
+              }
+            },
         })
     );
-    bar->addChild(ui::button({
-        .glyph = "maximize",
-        .variant = ButtonVariant::Ghost,
-        .tooltip = tr("apps.music.fullscreen"),
-        .onClick = [this] { setFullscreen(true); },
-    }));
-    bar->addChild(
+    if (showExtras) {
+      right->addChild(
+          ui::button({
+              .glyph = "maximize",
+              .variant = ButtonVariant::Ghost,
+              .tooltip = tr("apps.music.fullscreen"),
+              .onClick = [this] { setFullscreen(true); },
+          })
+      );
+    }
+    right->addChild(
         ui::button({
             .out = &m_playerToggle,
             .glyph = m_fullPlayer ? "chevron-down" : "chevron-up",
@@ -2452,6 +2734,7 @@ namespace okaru::music {
             .onClick = [this] { setFullPlayer(!m_fullPlayer); },
         })
     );
+    bar->addChild(std::move(right));
     return bar;
   }
 
@@ -2775,7 +3058,6 @@ namespace okaru::music {
   // ── Reproductor a pantalla completa ──────────────────────────────────────────────────────────────
 
   std::unique_ptr<Node> MusicWindow::buildFullPlayer(float width, float height, float scale) {
-    m_queueAdapter.reset();
     const Track* track = currentTrack();
     const std::string& item = m_player.currentItem();
     m_fullPlayerItem = item;
@@ -2850,12 +3132,19 @@ namespace okaru::music {
         .padding = Style::spaceMd * scale,
         // Borde y fondo casi opaco: el límite de la tarjeta se ve sobre cualquier carátula del fondo.
         .fill = colorSpecFromRole(ColorRole::SurfaceContainer, 0.94F),
-        .radius = Style::spaceMd * scale,
         .border = colorSpecFromRole(ColorRole::OutlineVariant),
         .width = panelWidth,
         .height = panelHeight,
     });
-    auto tabs = ui::row({.align = FlexAlign::Center, .gap = Style::spaceXs * scale});
+    buildPanel(*panel, panelWidth - Style::spaceMd * 2.0F * scale, scale);
+    m_panelX = width - panelWidth - pad;
+    panel->setPosition(m_panelX, panelTop);
+    m_fullPanel = root->addChild(std::move(panel));
+    return root;
+  }
+
+  void MusicWindow::buildPanel(Flex& panel, float width, float scale) {
+    auto tabs = ui::row({.align = FlexAlign::Center, .gap = Style::spaceXs * scale, .width = width});
     const auto tab = [&](PlayerTab which, const char* glyph, const char* key) {
       const bool active = m_playerTab == which;
       return ui::button({
@@ -2867,21 +3156,47 @@ namespace okaru::music {
           .onClick =
               [this, which] {
                 m_playerTab = which;
+                if (m_dock) {
+                  m_state.panel = which == PlayerTab::Lyrics ? 2 : 1;
+                }
                 m_scrollQueueToCurrent = which == PlayerTab::Queue;
                 m_animateLyrics = which == PlayerTab::Lyrics;
                 m_app.requestRebuild();
               },
       });
     };
-    tabs->addChild(tab(PlayerTab::Queue, "playlist", "apps.music.up-next"));
+    tabs->addChild(tab(PlayerTab::Queue, "playlist", "apps.music.queue"));
     tabs->addChild(tab(PlayerTab::Lyrics, "microphone-2", "apps.music.lyrics"));
-    panel->addChild(std::move(tabs));
-    const float inner = panelWidth - Style::spaceMd * 2.0F * scale;
-    panel->addChild(m_playerTab == PlayerTab::Queue ? buildQueuePanel(inner, scale) : buildLyricsPanel(inner, scale));
-    m_panelX = width - panelWidth - pad;
-    panel->setPosition(m_panelX, panelTop);
-    m_fullPanel = root->addChild(std::move(panel));
-    return root;
+    if (m_dock) {
+      tabs->addChild(
+          ui::button({
+              .glyph = "x",
+              .variant = ButtonVariant::Ghost,
+              .tooltip = tr("apps.music.close-panel"),
+              .onClick = [this] { togglePanel(m_playerTab); },
+          })
+      );
+    }
+    panel.addChild(std::move(tabs));
+    panel.addChild(m_playerTab == PlayerTab::Queue ? buildQueuePanel(width, scale) : buildLyricsPanel(width, scale));
+  }
+
+  void MusicWindow::togglePanel(PlayerTab tab) {
+    const bool same = m_playerTab == tab;
+    m_playerTab = tab;
+    m_scrollQueueToCurrent = tab == PlayerTab::Queue;
+    m_animateLyrics = tab == PlayerTab::Lyrics;
+    if (m_fullPlayer || !m_dockFits) {
+      // Sin sitio para acoplarlo, la cola y la letra se ven en el reproductor completo.
+      if (m_fullPlayer && !same) {
+        m_app.requestRebuild();
+      } else {
+        setFullPlayer(!m_fullPlayer);
+      }
+      return;
+    }
+    m_state.panel = m_dock && same ? 0 : (tab == PlayerTab::Lyrics ? 2 : 1);
+    m_app.requestRebuild();
   }
 
   std::unique_ptr<Node> MusicWindow::buildQueuePanel(float width, float scale) {
@@ -3030,14 +3345,18 @@ namespace okaru::music {
 
   // ── Letra ─────────────────────────────────────────────────────────────────────────────────────────
 
+  void MusicWindow::cancelLyricAnimations() {
+    if (m_lyricAnimations != nullptr) {
+      m_lyricAnimations->cancelForOwner(&m_lyricIndex);
+      m_lyricAnimations->cancelForOwner(&m_lyricLabelOf);
+    }
+  }
+
   void MusicWindow::resolveLyrics() {
     m_lyricsItem = m_player.currentItem();
     m_lyrics = {};
     // Letra nueva: desde arriba, sin la transición ni el desplazamiento que quedaban de la anterior.
-    if (AnimationManager* anim = m_fullRoot != nullptr ? m_fullRoot->animationManager() : nullptr; anim != nullptr) {
-      anim->cancelForOwner(&m_lyricIndex);
-      anim->cancelForOwner(&m_lyricsScroll);
-    }
+    cancelLyricAnimations();
     m_lyricsScroll.offset = 0.0F;
     m_lyricAnchor = -1.0F;
     m_lyricIndex = -1;
@@ -3084,7 +3403,7 @@ namespace okaru::music {
         // Si sigue sonando esa canción, se vuelve a elegir con la descargada ya en caché.
         if (m_player.currentItem() == item) {
           resolveLyrics();
-          if (m_fullPlayer && m_playerTab == PlayerTab::Lyrics) {
+          if ((m_fullPlayer || m_dock) && m_playerTab == PlayerTab::Lyrics) {
             m_animateLyrics = true;
             m_app.requestRebuild();
           }
@@ -3133,6 +3452,7 @@ namespace okaru::music {
           : m_lyricLabelOf[static_cast<std::size_t>(index)];
     };
     AnimationManager* anim = m_lyricsBlock->animationManager();
+    m_lyricAnimations = anim;
     if (anim != nullptr) {
       anim->cancelForOwner(&m_lyricIndex); // la transición anterior termina donde iba
     }
@@ -3467,16 +3787,26 @@ namespace okaru::music {
   }
 
   std::unique_ptr<Node> MusicWindow::buildForYou(float width, float height, float scale) {
-    const float pad = Style::spaceLg * scale;
+    const float pad = (m_rail ? Style::spaceLg : kPageMargin) * scale;
     const float inner = std::max(0.0F, width - pad * 2.0F - 16.0F * scale);
-    const float cardW = 156.0F * scale;
-    const float gap = Style::spaceMd * scale;
-    const auto perRow = std::max<std::size_t>(1, static_cast<std::size_t>((inner + gap) / (cardW + gap)));
-    auto page = ui::column({.align = FlexAlign::Start, .gap = Style::spaceLg * scale, .padding = pad, .width = inner + pad * 2.0F});
+    const float gap = Style::spaceLg * scale;
+    const auto perRow = std::max<std::size_t>(1, static_cast<std::size_t>((inner + gap) / (156.0F * scale + gap)));
+    // Las tarjetas se estiran hasta llenar la fila: su borde derecho coincide con el de la página.
+    const float cardW = std::floor((inner + gap) / static_cast<float>(perRow) - gap);
+    auto page = ui::column(
+        {.align = FlexAlign::Start, .gap = kPageMargin * scale, .padding = pad, .width = inner + pad * 2.0F}
+    );
 
     const Server* youtube = youTubeServer();
     auto header = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .width = inner});
-    header->addChild(ui::label({.text = tr("apps.music.for-you.title"), .fontSize = Style::fontSizeHeader * scale, .fontWeight = FontWeight::SemiBold, .flexGrow = 1.0F}));
+    header->addChild(
+        ui::label(
+            {.text = tr("apps.music.for-you.title"),
+             .fontSize = Style::fontSizeDisplay * scale,
+             .fontWeight = FontWeight::SemiBold,
+             .flexGrow = 1.0F}
+        )
+    );
     if (youtube != nullptr) {
       header->addChild(ui::button({
           .glyph = "refresh",
@@ -3487,6 +3817,60 @@ namespace okaru::music {
       }));
     }
     page->addChild(std::move(header));
+
+    // Lo que suena, grande: es por donde se retoma.
+    if (const Track* track = currentTrack(); track != nullptr) {
+      const float side = 144.0F * scale;
+      const float textWidth = std::max(0.0F, inner - side - Style::spaceLg * 2.0F * scale);
+      auto now = ui::row(
+          {.align = FlexAlign::Center,
+           .gap = Style::spaceLg * scale,
+           .fill = colorSpecFromRole(ColorRole::SurfaceContainer),
+           .width = inner}
+      );
+      auto cover = std::make_unique<CoverImage>();
+      cover->setSize(side, side);
+      cover->setCover(track->cover);
+      now->addChild(std::move(cover));
+      auto info = ui::column({.align = FlexAlign::Start, .gap = Style::spaceXs * scale, .width = textWidth});
+      info->addChild(
+          ui::label(
+              {.text = tr("apps.music.now-playing"),
+               .fontSize = Style::fontSizeCaption * scale,
+               .fontWeight = FontWeight::SemiBold,
+               .color = colorSpecFromRole(ColorRole::Primary)}
+          )
+      );
+      info->addChild(
+          ui::label(
+              {.text = track->title,
+               .fontSize = Style::fontSizeHeader * scale,
+               .fontWeight = FontWeight::SemiBold,
+               .maxWidth = textWidth,
+               .maxLines = 1}
+          )
+      );
+      info->addChild(
+          ui::label(
+              {.text = joinDot({track->artist, track->album}),
+               .fontSize = Style::fontSizeBody * scale,
+               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+               .maxWidth = textWidth,
+               .maxLines = 1}
+          )
+      );
+      info->addChild(ui::node({.height = Style::spaceXs * scale}));
+      info->addChild(
+          ui::button({
+              .text = tr("apps.music.show-player"),
+              .glyph = "chevron-up",
+              .variant = ButtonVariant::Outline,
+              .onClick = [this] { setFullPlayer(true); },
+          })
+      );
+      now->addChild(std::move(info));
+      page->addChild(std::move(now));
+    }
 
     struct CardData {
       std::string cover;
@@ -3559,6 +3943,23 @@ namespace okaru::music {
       page->addChild(ui::label({.text = text, .color = colorSpecFromRole(ColorRole::OnSurfaceVariant), .maxWidth = inner}));
     };
 
+    // De la biblioteca: lo último que llegó y álbumes para volver a escuchar (los mismos todo el día).
+    const auto albums = [&](const std::vector<std::size_t>& indices) {
+      std::vector<CardData> cards;
+      for (std::size_t a : indices) {
+        const Album& album = m_model.albums[a];
+        cards.push_back(
+            {album.cover,
+             album.title.empty() ? tr("apps.music.unknown-album") : album.title,
+             albumArtistName(album),
+             {},
+             [this, a] { go({.view = View::Albums, .detail = {.kind = Detail::Kind::Album, .index = a}}); }}
+        );
+      }
+      return cards;
+    };
+    shelf(tr("apps.music.for-you.recent"), albums(recentAlbums(m_model, 24)));
+
     // YouTube Music: los estantes de su portada.
     if (youtube != nullptr) {
       if (!m_homeLoaded) {
@@ -3576,29 +3977,19 @@ namespace okaru::music {
         }
         shelf(yt.title, cards);
       }
-    } else {
-      note(tr("apps.music.for-you.connect"));
     }
 
-    // De la biblioteca: lo último que llegó y álbumes para volver a escuchar (los mismos todo el día).
-    const auto albums = [&](const std::vector<std::size_t>& indices) {
-      std::vector<CardData> cards;
-      for (std::size_t a : indices) {
-        const Album& album = m_model.albums[a];
-        cards.push_back({album.cover, album.title.empty() ? tr("apps.music.unknown-album") : album.title, albumArtistName(album), {}, [this, a] {
-                           m_view = View::Albums;
-                           open({.kind = Detail::Kind::Album, .index = a});
-                         }});
-      }
-      return cards;
-    };
-    shelf(tr("apps.music.for-you.recent"), albums(recentAlbums(m_model, 24)));
     const auto day = static_cast<std::uint32_t>(std::time(nullptr) / 86400);
     shelf(tr("apps.music.for-you.rediscover"), albums(rediscoverAlbums(m_model, 24, day)));
+    if (youtube == nullptr) {
+      note(tr("apps.music.for-you.connect"));
+    }
 
     auto scroll = ui::scrollView({
         .state = &m_scroll[scrollKey(View::ForYou, 0, 0, false)],
         .contentScale = scale,
+        .viewportPaddingH = 0.0F,
+        .viewportPaddingV = 0.0F,
         .width = width,
         .height = height,
     });
@@ -3772,13 +4163,21 @@ namespace okaru::music {
 
   std::unique_ptr<Node> MusicWindow::buildSettings(float width, float height, float scale) {
     auto& settings = m_state.settings;
-    const float pad = Style::spaceLg * scale;
-    float inner = std::min(760.0F * scale, std::max(0.0F, width - pad * 2.0F - 16.0F * scale));
-    auto page = ui::column({.align = FlexAlign::Stretch, .gap = Style::spaceMd * scale, .padding = pad, .width = inner + pad * 2.0F});
+    const float pad = (m_rail ? Style::spaceLg : kPageMargin) * scale;
+    const float inner = std::min(760.0F * scale, std::max(0.0F, width - pad * 2.0F - 16.0F * scale));
+    auto page = ui::column(
+        {.align = FlexAlign::Stretch, .gap = kPageMargin * scale, .padding = pad, .width = inner + pad * 2.0F}
+    );
 
-    const auto section = [&](const char* glyph, const char* key) {
-      auto row = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale, .paddingV = Style::spaceSm * scale});
-      row->addChild(ui::glyph({.glyph = glyph, .glyphSize = 18.0F * scale, .color = colorSpecFromRole(ColorRole::Primary)}));
+    const auto section = [&](const char* key) {
+      auto row = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale});
+      row->addChild(
+          ui::box(
+              {.fill = colorSpecFromRole(ColorRole::Primary),
+               .width = Style::accentMarkWidth * scale,
+               .height = 18.0F * scale}
+          )
+      );
       row->addChild(ui::label({.text = tr(key), .fontSize = Style::fontSizeTitle * scale, .fontWeight = FontWeight::SemiBold}));
       return row;
     };
@@ -3813,28 +4212,28 @@ namespace okaru::music {
       });
     };
 
-    page->addChild(ui::label({.text = tr("apps.music.settings.title"), .fontSize = Style::fontSizeHeader * scale, .fontWeight = FontWeight::SemiBold}));
-    // Cada sección en su tarjeta; las filas usan el ancho de adentro.
-    const float cardPad = Style::spaceMd * scale;
-    const float cardWidth = inner;
-    inner -= cardPad * 2.0F;
+    page->addChild(
+        ui::label(
+            {.text = tr("apps.music.settings.title"),
+             .fontSize = Style::fontSizeDisplay * scale,
+             .fontWeight = FontWeight::SemiBold}
+        )
+    );
+    // Cada sección es un grupo sin marco, separado por una línea, como en Ajustes de OKARU.
     Flex* box = nullptr;
     const auto card = [&](std::unique_ptr<Node> heading) {
       auto column = ui::column({
           .align = FlexAlign::Stretch,
           .gap = Style::spaceMd * scale,
-          .padding = cardPad,
-          .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
-          .radius = Style::spaceMd * scale,
-          .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.6F),
-          .width = cardWidth,
+          .width = inner,
       });
+      column->addChild(hairline(inner, Style::hairlineWidth));
       column->addChild(std::move(heading));
       box = static_cast<Flex*>(page->addChild(std::move(column)));
     };
 
     // Biblioteca.
-    card(section("folder", "apps.music.settings.section.library"));
+    card(section("apps.music.settings.section.library"));
     for (std::size_t i = 0; i < m_state.folders.size(); ++i) {
       const fs::path& folder = m_state.folders[i];
       auto row = ui::row({
@@ -3883,7 +4282,7 @@ namespace okaru::music {
     ));
 
     // Servidores.
-    card(section("server", "apps.music.servers.title"));
+    card(section("apps.music.servers.title"));
     box->addChild(ui::label({
         .text = tr("apps.music.servers.hint"),
         .fontSize = Style::fontSizeCaption * scale,
@@ -3976,7 +4375,7 @@ namespace okaru::music {
     ));
 
     // Reproducción.
-    card(section("player-play", "apps.music.settings.section.playback"));
+    card(section("apps.music.settings.section.playback"));
     auto fade = ui::row({.align = FlexAlign::Center, .gap = Style::spaceSm * scale});
     fade->addChild(ui::slider({
         .minValue = 0.0,
@@ -4026,7 +4425,7 @@ namespace okaru::music {
     box->addChild(setting("apps.music.settings.resume", toggle(settings.resume)));
 
     // Ecualizador.
-    card(section("adjustments-horizontal", "apps.music.settings.section.equalizer"));
+    card(section("apps.music.settings.section.equalizer"));
     box->addChild(setting("apps.music.settings.equalizer", toggle(settings.equalizer, [this] { applySettings(); })));
     {
       std::vector<std::string> presets;
@@ -4097,7 +4496,7 @@ namespace okaru::music {
     }
 
     // Letras.
-    card(section("microphone-2", "apps.music.settings.section.lyrics"));
+    card(section("apps.music.settings.section.lyrics"));
     box->addChild(ui::label({
         .text = tr("apps.music.settings.lyrics.hint"),
         .fontSize = Style::fontSizeCaption * scale,
@@ -4108,7 +4507,7 @@ namespace okaru::music {
     box->addChild(setting("apps.music.settings.prefer-synced", toggle(settings.preferSynced, [this] { m_lyricsItem.clear(); })));
 
     // Carátulas.
-    card(section("photo", "apps.music.settings.section.covers"));
+    card(section("apps.music.settings.section.covers"));
     box->addChild(ui::label({
         .text = tr("apps.music.settings.covers.hint"),
         .fontSize = Style::fontSizeCaption * scale,
@@ -4130,13 +4529,12 @@ namespace okaru::music {
     auto scroll = ui::scrollView({
         .state = &m_scroll[scrollKey(View::Settings, 0, 0, false)],
         .contentScale = scale,
+        .viewportPaddingH = 0.0F,
+        .viewportPaddingV = 0.0F,
         .width = width,
         .height = height,
     });
-    // Centrada en el espacio libre (con ventanas anchas no queda pegada a la barra lateral).
-    auto centered = ui::row({.justify = FlexJustify::Center, .width = std::max(0.0F, width - 16.0F * scale)});
-    centered->addChild(std::move(page));
-    scroll->content()->addChild(std::move(centered));
+    scroll->content()->addChild(std::move(page));
     return scroll;
   }
 
@@ -4151,17 +4549,7 @@ namespace okaru::music {
     return name;
   }
 
-  void MusicWindow::openPlaylist(std::int64_t id) {
-    m_fullPlayer = false;
-    m_query.clear();
-    m_detail = {};
-    if (m_view != View::Playlist) {
-      m_returnView = m_view;
-    }
-    m_view = View::Playlist;
-    m_playlistId = id;
-    m_app.requestRebuild();
-  }
+  void MusicWindow::openPlaylist(std::int64_t id) { go({.view = View::Playlist, .playlist = id}); }
 
   void MusicWindow::toggleLike(const std::string& path) {
     const std::string origin = originOf(path);
@@ -4644,12 +5032,20 @@ namespace okaru::music {
       m_player.togglePause();
       return true;
     case XKB_KEY_Left:
-      m_player.seekBy(-5.0);
+      if ((event.modifiers & KeyMod::Alt) != 0) {
+        back();
+      } else {
+        m_player.seekBy(-5.0);
+      }
       return true;
     case XKB_KEY_Right:
-      m_player.seekBy(5.0);
+      if ((event.modifiers & KeyMod::Alt) != 0) {
+        forward();
+      } else {
+        m_player.seekBy(5.0);
+      }
       return true;
-    case XKB_KEY_h: // «inicio»: Para ti
+    case XKB_KEY_h: // «inicio»
       show(View::ForYou);
       return true;
     case XKB_KEY_n:
@@ -4674,14 +5070,7 @@ namespace okaru::music {
       return true;
     case XKB_KEY_u:
     case XKB_KEY_l:
-      m_playerTab = event.sym == XKB_KEY_l ? PlayerTab::Lyrics : PlayerTab::Queue;
-      m_scrollQueueToCurrent = m_playerTab == PlayerTab::Queue;
-      m_animateLyrics = m_playerTab == PlayerTab::Lyrics;
-      if (m_fullPlayer) {
-        m_app.requestRebuild();
-      } else {
-        setFullPlayer(true);
-      }
+      togglePanel(event.sym == XKB_KEY_l ? PlayerTab::Lyrics : PlayerTab::Queue);
       return true;
     default:
       return false;

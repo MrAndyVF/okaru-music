@@ -34,6 +34,15 @@
       "unknown-artist": "Unknown artist",
       "various-artists": "Various artists",
       "back": "Back",
+      "forward": "Forward",
+      "now-playing": "Now playing",
+      "close-panel": "Close panel",
+      "kind": {
+        "album": "Album",
+        "artist": "Artist",
+        "genre": "Genre",
+        "playlist": "Playlist"
+      },
       "play": "Play",
       "pause": "Pause",
       "shuffle": "Shuffle",
@@ -57,7 +66,7 @@
         "songs": "Most songs",
         "reverse": "Reverse order"
       },
-      "up-next": "Up next",
+      "queue": "Queue",
       "lyrics": "Lyrics",
       "no-lyrics": "This song has no lyrics.",
       "show-player": "Show player",
@@ -224,7 +233,7 @@
         "searching": "Searching…"
       },
       "for-you": {
-        "title": "For you",
+        "title": "Home",
         "refresh": "Refresh recommendations",
         "all": "See all",
         "less": "See less",
