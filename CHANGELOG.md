@@ -2,6 +2,39 @@
 
 Each version has an English and a Spanish section. / Cada versión tiene una sección en inglés y otra en español.
 
+## [1.2.0] - 2026-12-31
+
+### English
+
+#### Changes
+- **New layout**, inspired by [Ryotunes](https://github.com/ryoku-dev/ryotunes): grouped sidebar (Home, library,
+  playlists), back and forward history (Alt+Left / Alt+Right), and a three-zone player bar.
+- **Docked panel** with the queue or the lyrics next to the library in wide windows; U and L show or hide it. In narrower
+  windows they open the full player.
+- **Home** replaces «For you» as the first page: what is playing, recent albums and recommendations.
+- Album grid with full-width covers and a play button on hover; song lists with cover and album column; larger album,
+  artist, genre and playlist headers.
+
+#### Fixes
+- Crash when the song changed while synced lyrics were moving.
+- The full player stayed open if the song changed while it was closing.
+
+### Español
+
+#### Cambios
+- **Distribución nueva**, inspirada en [Ryotunes](https://github.com/ryoku-dev/ryotunes): barra lateral por grupos
+  (Inicio, biblioteca, listas), historial atrás y adelante (Alt+Izquierda / Alt+Derecha) y barra del reproductor en tres
+  zonas.
+- **Panel acoplado** con la cola o la letra junto a la biblioteca en ventanas anchas; U y L lo muestran u ocultan. En las
+  más angostas abren el reproductor completo.
+- **Inicio** reemplaza a «Para ti» como primera página: lo que suena, álbumes recientes y recomendaciones.
+- Cuadrícula de álbumes con carátulas a todo el ancho y botón de reproducir al pasar el puntero; listas de canciones con
+  carátula y columna de álbum; encabezados más grandes en álbum, artista, género y lista.
+
+#### Correcciones
+- Cierre inesperado al cambiar de canción mientras se movía la letra sincronizada.
+- El reproductor completo se quedaba abierto si la canción cambiaba mientras se cerraba.
+
 ## [1.1.4] - 2026-11-25
 
 ### English

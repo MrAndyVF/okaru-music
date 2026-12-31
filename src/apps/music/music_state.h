@@ -67,6 +67,7 @@ namespace okaru::music {
     Settings settings;
     std::vector<Server> servers; // sin secretos: esos van al llavero
     std::string deviceId;        // identifica esta instalación ante Jellyfin
+    int panel = 1;               // panel junto a la biblioteca: 0 cerrado, 1 la cola, 2 la letra
     std::string source;          // origen que se explora: "" todos, "local" este equipo, o el id de un servidor
   };
 

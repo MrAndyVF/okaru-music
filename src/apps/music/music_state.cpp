@@ -93,6 +93,7 @@ namespace okaru::music {
     }
     state.volume = std::clamp(root["volume"].value_or(100.0), 0.0, 100.0);
     state.shuffle = root["shuffle"].value_or(false);
+    state.panel = static_cast<int>(std::clamp<std::int64_t>(root["panel"].value_or<std::int64_t>(1), 0, 2));
     const auto repeat = root["repeat"].value_or<std::int64_t>(0);
     state.repeat = repeat == 1 ? Repeat::All : repeat == 2 ? Repeat::One : Repeat::Off;
     const auto* sort = root["sort"].as_array();
@@ -222,6 +223,7 @@ namespace okaru::music {
         {"servers", std::move(servers)},
         {"device_id", state.deviceId},
         {"source", state.source},
+        {"panel", state.panel},
         {"settings",
          toml::table{
              {"crossfade", state.settings.crossfade},

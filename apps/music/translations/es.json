@@ -34,6 +34,15 @@
       "unknown-artist": "Artista desconocido",
       "various-artists": "Varios artistas",
       "back": "Atrás",
+      "forward": "Adelante",
+      "now-playing": "En reproducción",
+      "close-panel": "Cerrar el panel",
+      "kind": {
+        "album": "Álbum",
+        "artist": "Artista",
+        "genre": "Género",
+        "playlist": "Lista"
+      },
       "play": "Reproducir",
       "pause": "Pausar",
       "shuffle": "Aleatorio",
@@ -57,7 +66,7 @@
         "songs": "Más canciones",
         "reverse": "Invertir el orden"
       },
-      "up-next": "A continuación",
+      "queue": "Cola",
       "lyrics": "Letra",
       "no-lyrics": "Esta canción no tiene letra.",
       "show-player": "Mostrar reproductor",
@@ -224,7 +233,7 @@
         "searching": "Buscando…"
       },
       "for-you": {
-        "title": "Para ti",
+        "title": "Inicio",
         "refresh": "Actualizar recomendaciones",
         "all": "Ver todo",
         "less": "Ver menos",
